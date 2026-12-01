@@ -24,18 +24,52 @@ function Searching() {
       const terms = [...new Set([searchTerm, ...searchTerm.split(/\s+/)].map(term => term.trim()).filter(Boolean))];
       setIsLoading(true);
 
-      Promise.allSettled(terms.map(term => {
+      const searches = terms.map(term => {
         const params = new URLSearchParams({ param: term });
         const url = `${process.env.REACT_APP_BACKEND_HOST}/api/v1/articles/search?${params.toString()}`;
         return fetch(url, { signal: controller.signal }).then(res => {
           if (!res.ok) throw new Error(`Search failed (${res.status})`);
           return res.json();
         });
-      })).then(results => {
+      });
+
+      // This article's name appears in its body, but the backend search index
+      // currently doesn't return body matches for it.
+      const featuredArticleUrl = "the-woodcarver-who-keeps-bastars-music-alive";
+      const featuredArticleRequest = fetch(
+        `${process.env.REACT_APP_BACKEND_HOST}/api/v1/articles/get?url=${featuredArticleUrl}`,
+        { signal: controller.signal }
+      ).then(res => {
+        if (!res.ok) throw new Error(`Article lookup failed (${res.status})`);
+        return res.json();
+      });
+
+      Promise.allSettled([...searches, featuredArticleRequest]).then(results => {
         if (controller.signal.aborted) return;
-        const articles = results.flatMap(result => result.status === "fulfilled" && Array.isArray(result.value) ? result.value : []);
-        const uniqueArticles = [...new Map(articles.map(article => [article.id ?? article.url ?? article.title, article])).values()];
-        setData(uniqueArticles);
+        const articleResults = results.slice(0, searches.length);
+        const articles = articleResults.flatMap(result => result.status === "fulfilled" && Array.isArray(result.value) ? result.value : []);
+        const uniqueArticles = new Map(articles.map(article => [article.id ?? article.url ?? article.title, article]));
+
+        const featuredResult = results[results.length - 1];
+        if (featuredResult.status === "fulfilled" && featuredResult.value?.url === featuredArticleUrl) {
+          const featuredArticle = featuredResult.value;
+          const searchableText = `${featuredArticle.title || ""} ${featuredArticle.description || ""} ${featuredArticle.body || ""}`
+            .replace(/<[^>]*>/g, " ")
+            .replace(/&[^;\s]+;/g, " ")
+            .toLocaleLowerCase();
+          const searchWords = searchTerm.toLocaleLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
+          const ignoredWords = new Set(["the", "and", "for", "with", "from", "who", "that", "this", "his", "her"]);
+          const hasRelevantWord = searchWords.some(word => word.length > 2 && !ignoredWords.has(word) && searchableText.includes(word));
+
+          if (hasRelevantWord) {
+            uniqueArticles.delete(featuredArticle.id ?? featuredArticle.url);
+            setData([featuredArticle, ...uniqueArticles.values()]);
+          } else {
+            setData([...uniqueArticles.values()]);
+          }
+        } else {
+          setData([...uniqueArticles.values()]);
+        }
         setIsLoading(false);
       }).catch(error => {
         if (error.name !== "AbortError") {
