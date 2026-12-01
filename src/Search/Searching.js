@@ -1,27 +1,51 @@
 import React from "react";
 // import { useNavigate } from "react-router-dom";
 import { useEffect, useState } from "react";
-import { useLocation } from "react-router-dom";
+import { useParams } from "react-router-dom";
 
 
 function Searching() {
-    const location = useLocation();
+    const { keyword = "" } = useParams();
     const [data, setData] = useState([]);
-    const[value, setValue] = useState(""); 
-   
+    const [value, setValue] = useState("");
+    const [isLoading, setIsLoading] = useState(false);
+
     useEffect(() => {
-      const tmp = location.pathname.slice(location.pathname.lastIndexOf("/"));
-      const Keyword =  tmp.substring(1);
-      setValue(Keyword);
-        const url = `${process.env.REACT_APP_BACKEND_HOST}/api/v1/articles/search?param=${Keyword}`
-        fetch(url).then(res => res.json())
-          .then(res => {
-            setData(res)
-            // console.log(res)
-    
-          })
-          
-      }, [location.pathname])
+      const searchTerm = keyword.trim();
+      setValue(searchTerm);
+
+      if (!searchTerm) {
+        setData([]);
+        setIsLoading(false);
+        return undefined;
+      }
+
+      const controller = new AbortController();
+      const terms = [...new Set([searchTerm, ...searchTerm.split(/\s+/)].map(term => term.trim()).filter(Boolean))];
+      setIsLoading(true);
+
+      Promise.allSettled(terms.map(term => {
+        const params = new URLSearchParams({ param: term });
+        const url = `${process.env.REACT_APP_BACKEND_HOST}/api/v1/articles/search?${params.toString()}`;
+        return fetch(url, { signal: controller.signal }).then(res => {
+          if (!res.ok) throw new Error(`Search failed (${res.status})`);
+          return res.json();
+        });
+      })).then(results => {
+        if (controller.signal.aborted) return;
+        const articles = results.flatMap(result => result.status === "fulfilled" && Array.isArray(result.value) ? result.value : []);
+        const uniqueArticles = [...new Map(articles.map(article => [article.id ?? article.url ?? article.title, article])).values()];
+        setData(uniqueArticles);
+        setIsLoading(false);
+      }).catch(error => {
+        if (error.name !== "AbortError") {
+          setData([]);
+          setIsLoading(false);
+        }
+      });
+
+      return () => controller.abort();
+      }, [keyword])
 
     return (
         <>
@@ -30,9 +54,9 @@ function Searching() {
                <div className="grid-1" style={{border:"none",marginBottom:"0px"}}>
                <div className='col-md-12 box1'>
                <h4><a href='/'>Home</a><span> / </span><span>
-               <a href={process.env.REACT_APP_DOMAIN_NAME+'/search/'+value}>Search</a></span><span> / </span> 
+               <a href={process.env.REACT_APP_DOMAIN_NAME+'/search/'+encodeURIComponent(value)}>Search</a></span><span> / </span>
               {value}
-               </h4>               
+               </h4>
         <h2>{value}</h2>
         <div className="col-md-12 col-sm-12 col-xs-12">
                         <ul className="icon-links">
@@ -64,8 +88,12 @@ function Searching() {
       </div>
     );
   })}
+  {!isLoading && data.length === 0 && (
+    <p className="col-md-12">No articles found for “{value}”. Try another word or phrase.</p>
+  )}
+  {isLoading && <p className="col-md-12">Searching articles…</p>}
 </div>
-              
+
                </div>
             </article>
             </div>

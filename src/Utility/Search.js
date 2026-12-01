@@ -35,7 +35,7 @@ const Search = () => {
   const handleNavigation = () => {
     if (value.trim()) {
       setHasError(false);
-      navigate(`/search/${value}`);
+      navigate(`/search/${encodeURIComponent(value.trim())}`);
     } else {
       setHasError(true);
     }
